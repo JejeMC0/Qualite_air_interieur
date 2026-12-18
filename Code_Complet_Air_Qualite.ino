@@ -1,29 +1,4 @@
-/*
-  StationAirPortable_Complete.ino — ESP32 classique, Arduino-ESP32 3.x
-  Moniteur serie : 115200 bauds.
-
-  GPIO 18 : 8 NeoPixels NEO_GRB
-  GPIO 21 : SDA ; GPIO 22 : SCL
-  GPIO 27 : PIR
-  GPIO 25 : buzzer passif
-  GPIO 26 : signal du module ventilateur DFR0332
-  GPIO 33 : bouton buzzer, entre GPIO 33 et GND
-
-  Le bouton utilise INPUT_PULLUP :
-  - bouton relâché : HIGH
-  - bouton appuyé : LOW
-  - un appui active/desactive le silence local pendant 1 heure
-
-  Buzzer :
-  - les sons manuels peuvent toujours être joués ;
-  - le silence bloque uniquement les sons automatiques ;
-  - l'alarme ALARME est rejouée en boucle tant que la qualité est "mauvais" ;
-  - l'alarme s'arrête dès que la qualité n'est plus "mauvais" ou si STOP/AUCUN
-    est reçu par MQTT.
-
-  Bibliothèques : PubSubClient, ArduinoJson 6/7, Adafruit GFX,
-  SSD1306, BME280, Unified Sensor, CCS811, NeoPixel et dépendances.
-*/
+/**************  Bibliothèques nécessaires pour le projet **************/
 
 #include <Arduino.h>
 #include <Wire.h>
@@ -39,12 +14,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+/**************  Connexion au réseau **************/
+
 const char* ssid = "Pixel9";
 const char* password = "Pixel9jeremie";
 const char* mqtt_server = "mqtt.ci-ciad.utbm.fr";
 const uint16_t MQTT_PORT = 1883;
 const char* MQTT_USER = "";
 const char* MQTT_PASS = "";
+
+/*************** Topic connexion node red ***************/
 
 const char* TOPIC_MESURES = "qualite-air/mesures";
 const char* TOPIC_ETAT = "qualite-air/etat";
@@ -55,10 +34,14 @@ const char* TOPIC_BUZZER = "qualite-air/buzzer";
 const char* TOPIC_LED_TD = "esp32/ledANDRE";
 const char* TOPIC_LED = "qualite-air/led";
 
+/*************** Définition des pins ***************/
+
 constexpr int PIN_LED = 18, NB_LED = 8;
 constexpr int PIN_SDA = 21, PIN_SCL = 22, PIN_PIR = 27;
 constexpr int PIN_BUZZER = 25, PIN_FAN = 26, PIN_BOUTON_BUZZER = 33;
 constexpr int CANAL_BUZZER = 0, CANAL_FAN = 2;
+
+/*************** Définition des variables ***************/
 
 constexpr uint32_t PIR_CHAUFFE = 30000;
 constexpr uint32_t PIR_OCCUPATION = 600000;
@@ -67,6 +50,8 @@ constexpr uint32_t PERIODE_MQTT = 5000;
 constexpr uint32_t PERIODE_PAGE = 4000;
 constexpr uint32_t DELAI_SILENCE = 3600000;
 constexpr uint32_t ANTI_REBOND_BOUTON = 50;
+
+/*************** Définition des objets ***************/
 
 Adafruit_NeoPixel strip(NB_LED, PIN_LED, NEO_GRB + NEO_KHZ800);
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
@@ -80,6 +65,10 @@ PubSubClient clientANDRE(espClientANDRE);
 #else
 #define JSON_DOC(nom) StaticJsonDocument<768> nom
 #endif
+
+
+/*************** Définition des variables ***************/
+
 
 bool oledOk = false, bmeOk = false, ccsOk = false;
 bool buzzerOk = false, fanOk = false;
@@ -146,11 +135,16 @@ constexpr int toccata[] = {
   147,16, 175,16, 220,16, 294,16, 349,16, 440,16, 587,1, 0,2
 };
 
+
+/******************** Buzzer ********************/
+
+
 void arreterSon() {
   if (buzzerOk) ledcWriteTone(PIN_BUZZER, 0);
   sonActif = false;
   sonAutomatique = false;
 }
+
 
 bool chargerNotesDans(const char* texte, Note* destination, size_t& nombre) {
   if (!texte || !*texte || !destination) return false;
@@ -185,9 +179,11 @@ bool chargerNotesDans(const char* texte, Note* destination, size_t& nombre) {
   return true;
 }
 
+
 bool chargerNotes(const char* texte) {
   return chargerNotesDans(texte, notes, nbNotes);
 }
+
 
 void chargerToccata() {
   nbNotes = sizeof(toccata) / sizeof(toccata[0]) / 2;
@@ -204,6 +200,7 @@ void chargerToccata() {
   }
 }
 
+
 void demarrerSequence(Note* sequence, size_t nombre, bool automatique, uint32_t now) {
   if (!buzzerOk || !sequence || nombre == 0) return;
 
@@ -215,6 +212,7 @@ void demarrerSequence(Note* sequence, size_t nombre, bool automatique, uint32_t 
   debutNote = now;
   ledcWriteTone(PIN_BUZZER, notes[0].frequence);
 }
+
 
 void majBuzzer(uint32_t now) {
   if (silence && now - debutSilence >= DELAI_SILENCE) {
@@ -255,6 +253,10 @@ void majBuzzer(uint32_t now) {
   ledcWriteTone(PIN_BUZZER, notes[indiceNote].frequence);
 }
 
+
+/********************** Capteurs *******************************/
+
+
 bool initBH1750(uint8_t adresse) {
   Wire.beginTransmission(adresse);
   Wire.write(0x01);
@@ -264,6 +266,7 @@ bool initBH1750(uint8_t adresse) {
   Wire.write(0x10);
   return Wire.endTransmission() == 0;
 }
+
 
 float lireBH1750() {
   if (!bhAddr) return NAN;
@@ -277,6 +280,7 @@ float lireBH1750() {
   const uint16_t bas = static_cast<uint16_t>(Wire.read());
   return ((haut << 8) | bas) / 1.2f;
 }
+
 
 void lireCapteurs(uint32_t now) {
   if (now - tCapteurs >= 2000) {
@@ -324,6 +328,7 @@ void lireCapteurs(uint32_t now) {
   }
 }
 
+
 bool bmeFrais(uint32_t now) {
   return bmeValide && now - dernierBme < PERIME;
 }
@@ -331,6 +336,7 @@ bool bmeFrais(uint32_t now) {
 bool ccsFrais(uint32_t now) {
   return ccsValide && now - dernierCcs < PERIME;
 }
+
 
 const char* const NIVEAUX[] = {"bon", "moyen", "mauvais"};
 
@@ -347,6 +353,9 @@ int niveauAir(uint32_t now) {
   return max(max(qCo2, qVoc), max(qHum, qTemp));
 }
 
+
+/********************** Ventilateur *******************************/
+
 void reglerVentilo(bool marche) {
   if (!fanOk || marche == ventiloOn) return;
 
@@ -361,6 +370,7 @@ void reglerVentilo(bool marche) {
                 ventiloOn ? "on" : "off",
                 modeAuto ? "auto" : "manuel");
 }
+
 
 void majVentilo(uint32_t now) {
   int niveau = niveauAir(now);
@@ -387,6 +397,8 @@ void majVentilo(uint32_t now) {
 }
 
 
+/********************** PIR *******************************/
+
 void lirePir(uint32_t now) {
   if (!pirPret) {
     if (now - debutPir < PIR_CHAUFFE) return;
@@ -411,6 +423,10 @@ void lirePir(uint32_t now) {
   pirHaut = haut;
   if (occupee != ancienOccupee) etatAEnvoyer = true;
 }
+
+
+/******************* Bandeau LED *******************************/
+
 
 bool recevoirEffetLed(const JsonDocument& doc) {
   const char* effet = doc["effet"] | "";
@@ -455,6 +471,9 @@ bool recevoirEffetLed(const JsonDocument& doc) {
   return true;
 }
 
+
+/********************************** Bouton Buzzer  ************************/
+
 void lireBoutonBuzzer(uint32_t now) {
   const bool lecture = digitalRead(PIN_BOUTON_BUZZER);
 
@@ -482,6 +501,9 @@ void lireBoutonBuzzer(uint32_t now) {
     }
   }
 }
+
+
+/******************* CALLBACK MQTT **********************/
 
 void callback(char* topic, byte* message, unsigned int length) {
   // Commande simple on/off du bandeau.
@@ -628,12 +650,114 @@ void callback(char* topic, byte* message, unsigned int length) {
   }
 }
 
-void setup_wifi() {
-  WiFi.mode(WIFI_STA);
-  WiFi.setAutoReconnect(true);
-  Serial.printf("[Wi-Fi] Connexion a %s...\n", ssid);
-  WiFi.begin(ssid, password);
+
+/************************** Ecran OLED *****************************/
+
+const char* textePir() {
+  if (!pirPret) return "Stabilisation";
+  return pirHaut ? "Mouvement" : "Aucun mouvement";
 }
+
+void afficher(uint32_t now) {
+  if (!oledOk || now - tOled < 250) return;
+  tOled = now;
+
+  if (now - tPage >= PERIODE_PAGE) {
+    tPage = now;
+    pageGaz = !pageGaz;
+  }
+
+  if (messageActif && now - debutMessage >= 12000) {
+    messageActif = false;
+  }
+
+  oled.clearDisplay();
+  oled.setCursor(0, 0);
+  oled.print(WiFi.status() == WL_CONNECTED ? "WiFi OK" : "WiFi --");
+  oled.println(clientANDRE.connected() ? " | MQTT OK" : " | MQTT --");
+  oled.print("PIR: ");
+  oled.println(textePir());
+  oled.println();
+
+  if (messageActif) {
+    oled.println(ligne1);
+    oled.println(ligne2);
+  } else if (!pageGaz) {
+    if (bmeFrais(now)) {
+      oled.print("Temp: ");
+      oled.print(temp, 1);
+      oled.println(" C");
+      oled.print("Hum:  ");
+      oled.print(hum, 1);
+      oled.println(" %");
+      oled.print("Pres: ");
+      oled.print(pres, 1);
+      oled.println(" hPa");
+    } else {
+      oled.println("BME280: indisponible");
+    }
+  } else {
+    if (ccsFrais(now)) {
+      oled.print("eCO2: ");
+      oled.print(co2);
+      oled.println(" ppm");
+      oled.print("TVOC: ");
+      oled.print(tvoc);
+      oled.println(" ppb");
+    } else {
+      oled.println("CCS811: attente");
+    }
+
+    if (isfinite(lux)) {
+      oled.print("Lux:  ");
+      oled.print(lux, 1);
+      oled.println(" lx");
+    } else {
+      oled.println("BH1750: indisponible");
+    }
+  }
+
+  oled.display();
+}
+
+/*************************** Moniteur Série *********************************/
+
+void afficherSerie(uint32_t now) {
+  if (now - tSerie < 2000) return;
+  tSerie = now;
+
+  if (bmeFrais(now)) {
+    Serial.printf("[BME280] T=%.1f C | HR=%.1f %% | P=%.1f hPa\n",
+                  temp, hum, pres);
+  } else {
+    Serial.println(bmeOk
+      ? "[BME280] Attente de donnees valides"
+      : "[BME280] Non detecte (0x76/0x77)");
+  }
+
+  if (ccsFrais(now)) {
+    Serial.printf("[CCS811] eCO2=%d ppm (estime) | TVOC=%d ppb\n",
+                  co2, tvoc);
+  } else {
+    Serial.println(ccsOk
+      ? "[CCS811] Attente de donnees valides"
+      : "[CCS811] Non detecte (0x5A)");
+  }
+
+  if (isfinite(lux)) {
+    Serial.printf("[BH1750] %.1f lx\n", lux);
+  } else {
+    Serial.println(bhAddr
+      ? "[BH1750] Lecture indisponible"
+      : "[BH1750] Non detecte (0x23/0x5C)");
+  }
+
+  Serial.printf("[PIR] %s\n", textePir());
+}
+
+
+/********************** MQTT et Réseau *********************************/
+
 
 void reconnect(uint32_t now) {
   if (essaiMqttFait && now - tEssai < 5000) return;
@@ -668,6 +792,8 @@ void reconnect(uint32_t now) {
   etatAEnvoyer = true;
 }
 
+
+
 void gererReseau(uint32_t now) {
   bool wifi = WiFi.status() == WL_CONNECTED;
 
@@ -691,6 +817,13 @@ void gererReseau(uint32_t now) {
   else if (!sonActif) reconnect(now);
 }
 
+void setup_wifi() {
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  Serial.printf("[Wi-Fi] Connexion a %s...\n", ssid);
+  WiFi.begin(ssid, password);
+}
+
 bool publierMesures() {
   JSON_DOC(doc);
 
@@ -711,6 +844,8 @@ bool publierMesures() {
   if (ok) Serial.printf("[MQTT] Mesures : %s\n", json);
   return ok;
 }
+
+
 
 bool publierEtat(uint32_t now) {
   JSON_DOC(doc);
@@ -733,6 +868,8 @@ bool publierEtat(uint32_t now) {
   if (ok) Serial.printf("[MQTT] Etat : %s\n", json);
   return ok;
 }
+
+
 
 void publierMqtt(uint32_t now) {
   if (!clientANDRE.connected()) {
@@ -778,6 +915,10 @@ void publierMqtt(uint32_t now) {
     }
   }
 }
+
+/****************************** Bandeau LED *************************************/
+
+
 
 void danser(uint32_t now) {
   if (!ledsActives || now - tLed < 40) return;
@@ -854,105 +995,10 @@ void danser(uint32_t now) {
   strip.show();
 }
 
-const char* textePir() {
-  if (!pirPret) return "Stabilisation";
-  return pirHaut ? "Mouvement" : "Aucun mouvement";
-}
 
-void afficher(uint32_t now) {
-  if (!oledOk || now - tOled < 250) return;
-  tOled = now;
 
-  if (now - tPage >= PERIODE_PAGE) {
-    tPage = now;
-    pageGaz = !pageGaz;
-  }
+/******************************** Setup et Loop *********************************/
 
-  if (messageActif && now - debutMessage >= 12000) {
-    messageActif = false;
-  }
-
-  oled.clearDisplay();
-  oled.setCursor(0, 0);
-  oled.print(WiFi.status() == WL_CONNECTED ? "WiFi OK" : "WiFi --");
-  oled.println(clientANDRE.connected() ? " | MQTT OK" : " | MQTT --");
-  oled.print("PIR: ");
-  oled.println(textePir());
-  oled.println();
-
-  if (messageActif) {
-    oled.println(ligne1);
-    oled.println(ligne2);
-  } else if (!pageGaz) {
-    if (bmeFrais(now)) {
-      oled.print("Temp: ");
-      oled.print(temp, 1);
-      oled.println(" C");
-      oled.print("Hum:  ");
-      oled.print(hum, 1);
-      oled.println(" %");
-      oled.print("Pres: ");
-      oled.print(pres, 1);
-      oled.println(" hPa");
-    } else {
-      oled.println("BME280: indisponible");
-    }
-  } else {
-    if (ccsFrais(now)) {
-      oled.print("eCO2: ");
-      oled.print(co2);
-      oled.println(" ppm");
-      oled.print("TVOC: ");
-      oled.print(tvoc);
-      oled.println(" ppb");
-    } else {
-      oled.println("CCS811: attente");
-    }
-
-    if (isfinite(lux)) {
-      oled.print("Lux:  ");
-      oled.print(lux, 1);
-      oled.println(" lx");
-    } else {
-      oled.println("BH1750: indisponible");
-    }
-  }
-
-  oled.display();
-}
-
-void afficherSerie(uint32_t now) {
-  if (now - tSerie < 2000) return;
-  tSerie = now;
-
-  if (bmeFrais(now)) {
-    Serial.printf("[BME280] T=%.1f C | HR=%.1f %% | P=%.1f hPa\n",
-                  temp, hum, pres);
-  } else {
-    Serial.println(bmeOk
-      ? "[BME280] Attente de donnees valides"
-      : "[BME280] Non detecte (0x76/0x77)");
-  }
-
-  if (ccsFrais(now)) {
-    Serial.printf("[CCS811] eCO2=%d ppm (estime) | TVOC=%d ppb\n",
-                  co2, tvoc);
-  } else {
-    Serial.println(ccsOk
-      ? "[CCS811] Attente de donnees valides"
-      : "[CCS811] Non detecte (0x5A)");
-  }
-
-  if (isfinite(lux)) {
-    Serial.printf("[BH1750] %.1f lx\n", lux);
-  } else {
-    Serial.println(bhAddr
-      ? "[BH1750] Lecture indisponible"
-      : "[BH1750] Non detecte (0x23/0x5C)");
-  }
-
-  Serial.printf("[PIR] %s\n", textePir());
-}
 
 void setup() {
   Serial.begin(115200);
@@ -1020,6 +1066,7 @@ void setup() {
 
   setup_wifi();
 }
+
 
 void loop() {
   uint32_t now = millis();
